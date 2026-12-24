@@ -37,8 +37,10 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/magic.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -88,6 +90,13 @@ static std::mutex cv_m;
 
 static bool isSupportedFsType(const std::string& fs_type) {
     return fs_type == "ext4" || fs_type == "f2fs";
+}
+
+// Whether mount_point is mounted with fs_type, which has to be one of the supported types.
+static bool isMountedAs(const std::string& mount_point, const std::string& fs_type) {
+    struct statfs info;
+    if (statfs(mount_point.c_str(), &info) != 0) return false;
+    return (info.f_type == F2FS_SUPER_MAGIC) == (fs_type == "f2fs");
 }
 
 static void addFromVolumeManager(std::list<std::string>* paths, PathTypes path_type) {
@@ -146,6 +155,10 @@ static void addFromFstab(std::list<std::string>* paths, PathTypes path_type, boo
         if (path_type == PathTypes::kMountPoint) {
             paths->push_back(entry.mount_point);
         } else if (path_type == PathTypes::kBlkDevice) {
+            // Of a multi-type partition, only the type in use has a directory in /sys/fs.
+            if (isSupportedFsType(entry.fs_type) && !isMountedAs(entry.mount_point, entry.fs_type)) {
+                continue;
+            }
             std::string path;
             if (isSupportedFsType(entry.fs_type) &&
                 Realpath(android::vold::BlockDeviceForPath(entry.mount_point + "/"), &path)) {
